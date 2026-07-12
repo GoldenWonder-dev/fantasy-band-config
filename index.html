@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fantasy Band Settings</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, Helvetica, Arial, sans-serif; margin: 0; padding: 24px;
+         background: #1a1a2e; color: #f2f2f2; }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  p.sub { color: #a0a0b8; font-size: 14px; margin-top: 0; }
+  label { display: block; font-size: 13px; color: #a0a0b8; margin-top: 18px; margin-bottom: 4px; }
+  input { width: 100%; padding: 12px; font-size: 16px; border-radius: 8px;
+          border: 1px solid #444; background: #24243e; color: #fff; }
+  button { width: 100%; padding: 14px; font-size: 16px; border-radius: 8px; border: none;
+           background: #e84a5f; color: #fff; margin-top: 20px; }
+  button:disabled { background: #5a3a40; color: #aaa; }
+  button.secondary { background: #33334f; }
+  .error { color: #ff8a8a; font-size: 13px; margin-top: 10px; min-height: 16px; }
+  .note { font-size: 12px; color: #7c7c94; margin-top: 24px; line-height: 1.6; }
+  .note b { color: #b8b8cc; }
+  .screen { display: none; }
+  .screen.active { display: block; }
+  .profile { display: flex; align-items: center; gap: 14px; margin-top: 20px;
+             background: #24243e; padding: 14px; border-radius: 10px; }
+  .profile img { width: 56px; height: 56px; border-radius: 50%; background: #444; }
+  .profile .name { font-size: 17px; font-weight: 600; }
+  .profile .sub { font-size: 13px; margin: 2px 0 0 0; color: #a0a0b8; }
+  .league-name { margin-top: 12px; background: #24243e; padding: 12px 14px; border-radius: 8px;
+                 font-size: 15px; }
+  .spinner { text-align: center; padding: 30px 0; color: #a0a0b8; font-size: 14px; }
+</style>
+</head>
+<body>
+
+  <!-- Screen 1: username + league ID entry -->
+  <div id="screen-entry" class="screen active">
+    <h1>Connect Fantasy Band</h1>
+    <p class="sub">Sleeper's API is public and doesn't use passwords &mdash; just enter your username and the League ID for the league you want on your watch.</p>
+
+    <label for="username">Sleeper username</label>
+    <input id="username" type="text" placeholder="e.g. gridiron_gary" autocapitalize="none" autocorrect="off">
+
+    <label for="league-id">League ID</label>
+    <input id="league-id" type="text" placeholder="e.g. 987654321098765432" autocapitalize="none" autocorrect="off" inputmode="numeric">
+
+    <div id="error-entry" class="error"></div>
+    <button id="btn-connect" onclick="lookupAndValidate()">Connect</button>
+
+    <p class="note">
+      <b>Where to find your League ID:</b> open the Sleeper app &rarr; your league
+      &rarr; League Settings, or look at the web address when viewing your
+      league on sleeper.com &mdash; it's the long number in the URL
+      (sleeper.com/leagues/<b>987654321098765432</b>/team).
+    </p>
+  </div>
+
+  <!-- Screen 2: confirm -->
+  <div id="screen-confirm" class="screen">
+    <h1>Looks right?</h1>
+    <div class="profile">
+      <img id="profile-avatar" src="" alt="">
+      <div>
+        <div class="name" id="profile-name"></div>
+        <p class="sub" id="profile-username"></p>
+      </div>
+    </div>
+    <div class="league-name" id="confirm-league-name"></div>
+    <div id="error-confirm" class="error"></div>
+    <button id="btn-confirm" onclick="finish()">Connect this league</button>
+    <button class="secondary" onclick="showScreen('screen-entry')">Go back</button>
+  </div>
+
+  <div id="screen-loading" class="screen">
+    <div class="spinner">Talking to Sleeper&hellip;</div>
+  </div>
+
+<script>
+  var API_BASE = 'https://api.sleeper.app/v1';
+  var state = { username: '', leagueId: '', user: null, league: null };
+
+  function showScreen(id) {
+    document.querySelectorAll('.screen').forEach(function (el) { el.classList.remove('active'); });
+    document.getElementById(id).classList.add('active');
+  }
+
+  function setError(id, msg) { document.getElementById(id).textContent = msg || ''; }
+
+  function getJSON(url) {
+    return fetch(url).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    });
+  }
+
+  function lookupAndValidate() {
+    var username = document.getElementById('username').value.trim();
+    var leagueId = document.getElementById('league-id').value.trim();
+    setError('error-entry', '');
+
+    if (!username) { setError('error-entry', 'Enter your Sleeper username.'); return; }
+    if (!leagueId || !/^\d+$/.test(leagueId)) {
+      setError('error-entry', 'Enter a valid League ID (numbers only -- see the tip below).');
+      return;
+    }
+
+    state.username = username;
+    state.leagueId = leagueId;
+    showScreen('screen-loading');
+
+    getJSON(API_BASE + '/user/' + encodeURIComponent(username))
+      .then(function (user) {
+        if (!user || !user.user_id) throw { step: 'user' };
+        state.user = user;
+        return getJSON(API_BASE + '/league/' + leagueId);
+      })
+      .then(function (league) {
+        if (!league || !league.league_id) throw { step: 'league' };
+        state.league = league;
+        return getJSON(API_BASE + '/league/' + leagueId + '/rosters');
+      })
+      .then(function (rosters) {
+        var isMember = (rosters || []).some(function (r) { return r.owner_id === state.user.user_id; });
+        if (!isMember) throw { step: 'membership' };
+
+        document.getElementById('profile-name').textContent = state.user.display_name || state.username;
+        document.getElementById('profile-username').textContent = '@' + state.username;
+        document.getElementById('profile-avatar').src = state.user.avatar
+          ? 'https://sleepercdn.com/avatars/thumbs/' + state.user.avatar
+          : 'https://sleepercdn.com/images/v2/icons/player_default.webp';
+        document.getElementById('confirm-league-name').textContent = state.league.name;
+        showScreen('screen-confirm');
+      })
+      .catch(function (err) {
+        showScreen('screen-entry');
+        if (err && err.step === 'user') {
+          setError('error-entry', "Couldn't find that Sleeper username. Check the spelling and try again.");
+        } else if (err && err.step === 'league') {
+          setError('error-entry', "Couldn't find a league with that ID. Double check it and try again.");
+        } else if (err && err.step === 'membership') {
+          setError('error-entry', username + ' isn\'t a member of that league. Check the League ID.');
+        } else {
+          setError('error-entry', 'Something went wrong reaching Sleeper. Try again.');
+        }
+      });
+  }
+
+  function finish() {
+    var result = {
+      username: state.username,
+      user_id: state.user.user_id,
+      league_id: state.leagueId,
+    };
+    document.location = 'pebblejs://close#' + encodeURIComponent(JSON.stringify(result));
+  }
+
+  // Pre-fill if PKJS opened us with an existing username (e.g. re-opening
+  // settings to switch leagues).
+  window.onload = function () {
+    var match = /[?&]u=([^&]*)/.exec(window.location.search);
+    if (match) document.getElementById('username').value = decodeURIComponent(match[1]);
+  };
+</script>
+</body>
+</html>
